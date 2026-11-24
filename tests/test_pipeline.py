@@ -130,6 +130,10 @@ def test_cyrillic_homoglyphs() -> None:
     cfg = config_from_dict({"source": {"path": "x", "langs": {"en": "t"}}}, Path("."))
     validator = Validator(cfg, TagMasker.from_config(cfg.tags))
     assert validator.normalize("[panel=1]Несiть, сер Victor. OK, Pаз!") == "[panel=1]Несіть, сер Victor. OK, Раз!"
+    tagged = config_from_dict({"source": {"path": "x", "langs": {"en": "t"}},
+                               "tags": {"patterns": [r"\$k\$p"]}}, Path("."))
+    validator = Validator(tagged, TagMasker.from_config(tagged.tags))
+    assert validator.normalize("Так.$k$pАле нi.") == "Так.$k$pАле ні."  # a tag touching a word keeps its Latin
 
 
 def test_scene_packing(tmp_path: Path) -> None:

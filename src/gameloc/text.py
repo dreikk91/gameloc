@@ -137,7 +137,20 @@ class Validator:
         """Replace Latin look-alike letters inside Cyrillic words (Cyrillic targets only)."""
         if not self.cyrillic:
             return text
-        return _CYRILLIC_WORD.sub(lambda m: m.group(0).translate(_HOMOGLYPHS), text)
+
+        def fix(part: str) -> str:
+            return _CYRILLIC_WORD.sub(lambda m: m.group(0).translate(_HOMOGLYPHS), part)
+
+        regex = self.masker.regex
+        if regex is None:
+            return fix(text)
+        # tags are contracts: "$k$pАле" keeps its Latin "p" although it touches a Cyrillic word
+        parts, pos = [], 0
+        for match in regex.finditer(text):
+            parts += [fix(text[pos:match.start()]), match.group(0)]
+            pos = match.end()
+        parts.append(fix(text[pos:]))
+        return "".join(parts)
 
     def fit_options(self, record: Record) -> dict[str, Any]:
         """``[fit]`` settings of the record's scene: the first matching rule overrides the defaults."""
