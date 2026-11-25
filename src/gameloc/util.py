@@ -8,6 +8,7 @@ import json
 import os
 import re
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
@@ -50,7 +51,15 @@ def write_text_atomic(path: Path, text: str, encoding: str = "utf-8") -> None:
     try:
         with tmp.open("w", encoding=encoding, newline="") as handle:
             handle.write(text)
-        tmp.replace(path)
+        # Windows: AV/indexer/readers briefly lock the target -> WinError 5. Retry ~5s.
+        for attempt in range(50):
+            try:
+                tmp.replace(path)
+                break
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.1)
     finally:
         tmp.unlink(missing_ok=True)
 
