@@ -253,7 +253,11 @@ def apply_fixes(cfg: Config, path: Path, dry_run: bool = False, force: bool = Fa
             continue
         text = before
         for old, new in pairs:
-            if old not in text if not new else new in text:  # a new text may contain the old one
+            if not new and old not in text:  # a deletion already done
+                continue
+            # done when the new text is there and the old one is gone, or the old one is only part of the new
+            # ("Кром" -> "Кроме"); a new text inside the old one ("Дракон" -> "Драко") still has to be applied
+            if new and new in text and (old not in text or old in new):
                 continue
             if old in text:
                 text = text.replace(old, new)

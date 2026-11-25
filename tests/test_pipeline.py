@@ -578,3 +578,12 @@ def test_fix_is_repeatable_and_reports_what_it_cannot_apply(tmp_path: Path) -> N
     path.write_text('[["a", "", "x"]]', encoding="utf-8")
     with pytest.raises(ValueError, match="empty old"):
         apply_fixes(cfg, path)
+
+
+def test_fix_applies_a_new_text_contained_in_the_old_one(tmp_path: Path) -> None:
+    cfg = _proofread_project(tmp_path)
+    path = tmp_path / "fixes.json"
+    path.write_text(json.dumps([["a", "Привіт", "Прив"]], ensure_ascii=False), encoding="utf-8")
+    assert apply_fixes(cfg, path) == {"changed": 1, "failed": 0, "unknown_ids": 0}
+    assert Store(cfg.work_dir).entries["a"]["text"] == "Прив<b></b>"
+    assert apply_fixes(cfg, path) == {"changed": 0, "failed": 0, "unknown_ids": 0}  # repeatable
