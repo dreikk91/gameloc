@@ -122,8 +122,9 @@ command = ["agy.exe", "-p", "{prompt}", "--model", "{model}"]
 | `conversation` | типово `false`; `true` продовжує сесію Codex exec для послідовних пакетів одного ланцюжка сцен |
 | `codex_extensions` | типово `false`; `true` залишає налаштовані skills, плагіни й hooks для `codex exec` |
 
-Для команд `codex exec` gameloc передає `--ignore-user-config` (без конфігурації користувача, MCP-серверів і
-профілів), `project_doc_max_bytes=0` (без AGENTS.md), однорядковий `model_instructions_file` замість інструкцій
+Для команд `codex exec` gameloc передає `--ignore-user-config` (без конфігурації користувача й профілів), `mcp_servers={}` (без
+MCP-серверів, зокрема з проєктного `.codex/config.toml`), `--ignore-rules` (без правил execpolicy) і
+`project_doc_max_bytes=0` (без AGENTS.md), однорядковий `model_instructions_file` замість інструкцій
 агента-програміста, `approval_policy="never"` і вимикає skills, плагіни, hooks, пам'ять, apps, мультиагентність,
 браузер, керування комп'ютером, інструменти зображень, shell та інші інструменти агента: до моделі доходить лише
 промпт gameloc. Це діє як для нових, так і для

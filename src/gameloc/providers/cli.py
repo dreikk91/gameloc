@@ -29,8 +29,10 @@ _CODEX_FEATURES_OFF = (
 
 
 def codex_isolation() -> list[str]:
-    args = ["--ignore-user-config", "--enable", "skip_host_skill_discovery",
-            "-c", 'approval_policy="never"', "-c", "project_doc_max_bytes=0",
+    # --ignore-user-config skips only $CODEX_HOME/config.toml: an empty mcp_servers table also drops servers of a
+    # project .codex/config.toml, --ignore-rules the user and project execpolicy rules
+    args = ["--ignore-user-config", "--ignore-rules", "--enable", "skip_host_skill_discovery",
+            "-c", "mcp_servers={}", "-c", 'approval_policy="never"', "-c", "project_doc_max_bytes=0",
             "-c", f'model_instructions_file="{CODEX_BASE.as_posix()}"',
             "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false"]
     for feature in _CODEX_FEATURES_OFF:
@@ -90,8 +92,9 @@ class CLIProvider(Provider):
                              "and persisted sessions")
         if codex and not options.get("codex_extensions", False):
             extra = codex_isolation()
-            if "--ignore-user-config" in self.command:  # a flag may be given only once
-                extra.remove("--ignore-user-config")
+            for flag in ("--ignore-user-config", "--ignore-rules"):  # a flag may be given only once
+                if flag in self.command:
+                    extra.remove(flag)
             self.command[2:2] = extra
         self._session_id: str | None = None
         self._system: str | None = None

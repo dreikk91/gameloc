@@ -122,7 +122,8 @@ command = ["agy.exe", "-p", "{prompt}", "--model", "{model}"]
 | `conversation` | `false` by default; `true` reuses a Codex exec session for consecutive packets of a scene chain |
 | `codex_extensions` | `false` by default; `true` retains the configured skills, plugins and hooks for `codex exec` |
 
-For `codex exec` commands, gameloc passes `--ignore-user-config` (no user config, MCP servers or profiles),
+For `codex exec` commands, gameloc passes `--ignore-user-config` (no user config or profiles), `mcp_servers={}` (no MCP servers,
+also none from a project `.codex/config.toml`), `--ignore-rules` (no execpolicy rules),
 `project_doc_max_bytes=0` (no AGENTS.md), a one-line `model_instructions_file` instead of the coding-agent
 instructions, `approval_policy="never"`, and turns off skills, plugins, hooks, memories, apps, multi-agent, browser,
 computer use, image tools, the shell and other agent tools, so only the gameloc prompt reaches the model.

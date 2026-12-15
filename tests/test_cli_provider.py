@@ -101,7 +101,8 @@ def test_codex_disables_extensions_by_default(conversation):
     extra = codex_isolation()
     assert provider.command[2:2 + len(extra)] == extra
     assert provider.command[2 + len(extra)] == "--sandbox"
-    for flag in ("--ignore-user-config", "features.hooks=false", "features.plugins=false", "features.shell_tool=false",
+    for flag in ("--ignore-user-config", "--ignore-rules", "mcp_servers={}", "features.hooks=false",
+                 "features.plugins=false", "features.shell_tool=false",
                  "project_doc_max_bytes=0"):
         assert flag in extra
     assert CODEX_BASE.is_file()
