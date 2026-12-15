@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .check import Checker
 from .config import Config, ConfigError, config_from_dict, load_config
