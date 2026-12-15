@@ -8,9 +8,6 @@ license-files = ["LICENSE"]
 authors = [{ name = "apidlypnyi" }]
 requires-python = ">=3.11"
 dependencies = []
-
-[project.optional-dependencies]
-textures = ["pillow>=10", "numpy>=1.26", "scipy>=1.11"]
 keywords = ["localization", "translation", "games", "llm", "unity", "unreal", "i18n", "proofreading", "l10n", "gameloc"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -35,12 +32,15 @@ Homepage = "https://github.com/dreikk91/gameloc"
 Documentation = "https://github.com/dreikk91/gameloc/tree/master/docs"
 Issues = "https://github.com/dreikk91/gameloc/issues"
 
+[project.optional-dependencies]
+textures = ["pillow>=10", "numpy>=1.26", "scipy>=1.11", "scipy-stubs"]
+
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = ["pytest>=8", "mypy>=1.15", "ruff>=0.12"]
+dev = ["pytest>=8", "mypy>=1.15", "ruff>=0.12", "pillow>=10", "numpy>=1.26", "scipy>=1.11", "scipy-stubs"]
 
 [tool.ruff]
 line-length = 120
@@ -53,7 +53,7 @@ per-file-ignores = { "src/gameloc/prompts.py" = ["E501"], "src/gameloc/textures/
 
 [tool.mypy]
 strict = true
-python_version = "3.11"
+python_version = "3.12"  # numpy's stubs use 3.12 syntax; ruff keeps the code 3.11-compatible
 files = ["src"]
 
 [[tool.mypy.overrides]]
