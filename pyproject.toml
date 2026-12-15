@@ -1,6 +1,6 @@
 [project]
 name = "gameloc"
-version = "0.1.0"
+version = "0.2.0"
 description = "gameloc: engine-agnostic AI translation of video game text in model sessions, with one-pass check and editing, wiki-based glossaries and texture redrawing (Unity, Unreal, custom engines)."
 readme = "README.md"
 license = "MIT"
