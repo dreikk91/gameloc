@@ -24,7 +24,7 @@ from .prompts import proofread_system
 from .providers import AuthError, Provider, ProviderError, QuotaExhausted, create_provider
 from .records import Project, Record
 from .store import HAND_EDITED, Store
-from .text import TagMasker, make_validator
+from .text import TagMasker, make_validator, strip_reply
 from .util import (
     chain_by_scene,
     dumps,
@@ -407,7 +407,7 @@ class Proofreader:
                 if not isinstance(item.get("translation"), str):
                     raise ValueError(f"{local_id}: {decision} requires translation")
                 record = self.record(expected[local_id])
-                text = self.masker.unmask(item["translation"].strip(), self._tokens(record),
+                text = self.masker.unmask(strip_reply(record.source, item["translation"]), self._tokens(record),
                                           self.cfg.tags.strict_order)
                 text = self.validator.normalize(text)
                 problems = self.validator.problems(record, text)

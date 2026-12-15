@@ -25,6 +25,7 @@ Relative paths are resolved from the config file's directory. Unknown keys are a
 | `scene` | scene field; `@file` uses the file name. With several files and no `scene`, the file name is the scene |
 | `scene_pattern` | regex that extracts the scene from the `scene` field (or the id): group 1 if present |
 | `speaker` | speaker field (character name/key from the glossary) |
+| `addressee` | field naming whom the line is said to, from the game script (a name or a list); optional, leave empty when the script does not settle it |
 | `context` | list of fields with explanations for the model (developer comments, `extracted` for PO) |
 | `max_length` | field holding the maximum visible length of the line |
 | `target` | field with an existing translation — imported instead of translated again |
@@ -83,13 +84,28 @@ the affected lines as stale.
 
 ## `[glossary]`
 
+Required: `translate` refuses to start until the glossary holds characters and terms (`--no-glossary-check` for
+tests). `gameloc wiki <dump.xml>` lists the wiki articles it still misses, by kind.
+
 ```toml
 [glossary]
 characters = ["glossary/characters.json"]
 terms = ["glossary/*.json"]
 max_terms = 30
+address = ["glossary/address.json"]   # optional
 max_characters = 12
 ```
+
+`address` (optional) is a table of forms of address between characters, which may change over the game:
+
+```json
+[{"speaker": "Kuon", "to": "Haku", "form": "ви", "note": "-san, desu/masu"},
+ {"speaker": "Kuon", "to": "Haku", "form": "ти", "from": "ch05"}]
+```
+
+`speaker` and `to` are character names from the glossary; `from` is a scene-name prefix: the rule holds from the first
+matching scene (in source order) until a later rule for the same pair. Prompts list the rules in force for the scene's
+cast under ADDRESS. Rules with an unknown character or scene are skipped with a warning.
 
 The file layout is free-form — fields are looked up by common names:
 
@@ -152,6 +168,19 @@ max_lines = 2
 Tags have no width; line-break tags (`\n`, literal `\\n`) start a new line. A translation that does not fit
 goes back to the model with the reason ("3 lines, the box shows 2"), like any other validation error.
 
+## `[textures]` — text in textures (optional)
+
+`gameloc textures [names]` redraws the text of textures in the translation, in the style measured from the original.
+Needs `pip install gameloc[textures]` (Pillow, NumPy, SciPy).
+
+| Key | Default | Description |
+|---|---|---|
+| `spec` | — | JSON list of banners (`file`, `en`, `uk` or `id`, `font`, `case`...) and atlases (`file`, `groups`); the format is in the docstring of `gameloc/textures/redraw.py` |
+| `source` | `gfx` | the original textures as PNG: `<source>/<file>.png` |
+| `output` | `{workdir}/textures` | redrawn PNGs, and before/after previews in `_preview/` |
+| `fonts` | `["fonts"]` | project font folders, searched before the system fonts |
+| `pack` | — | `module:function(img, file, cfg)` writing the engine's texture format |
+
 ## `[translate]`
 
 | Key | Default | Description |
@@ -170,14 +199,17 @@ goes back to the model with the reason ("3 lines, the box shows 2"), like any ot
 | `batch_chars` | `0` | characters of line data per batch; replaces the budget derived from `max_chars` (0 = derive) |
 | `scene_cast` | `true` | in scenes with speakers, CHARACTERS lists everyone who speaks or is named anywhere in the scene, not only in the batch (also used by proofreading) |
 | `context_lines` | 0 | when a batch starts mid-scene, show up to this many earlier lines of the scene (speaker, source, existing translation) as read-only context. Batches of one dialogue scene run in order in one worker, so the earlier lines are already translated |
+| `session_chars` | 16000 | conversation providers only: neighbouring dialogue scenes share one session until it holds this many characters of line data, so short dialogues fill a session. Scenes are never cut; each new scene is marked as a new, unrelated dialogue. Within a session CHARACTERS, GLOSSARY and EARLIER LINES are not repeated. 0 = one session per scene |
+| `session_by_file` | false | with `session_chars`: only scenes of the same source file share a session |
 
 ## `[proofread]`
 
 `provider`, `max_chars` (12000), `attempts` (2), `workers` (1), `context_lines` (12: preceding lines a packet that continues a scene receives),
 `max_records` (0: lines per packet; long packets get a shallower review),
 `batch_chars` (0: characters of record data per packet,
-e.g. `8000` for whole scenes of about that size, instead of subtracting the prompt from `max_chars`).
-See [proofreading](proofreading.md).
+e.g. `8000` for whole scenes of about that size, instead of subtracting the prompt from `max_chars`),
+`check_chars` (0: `check` and `edit` put several short scenes into one message up to this many characters, each under
+its own `=== SCENE n/N ===` line). See [proofreading](proofreading.md).
 
 ## `[prompt]`
 
@@ -188,6 +220,7 @@ See [proofreading](proofreading.md).
 | `translate_file` | full replacement of the translation system prompt |
 | `proofread_file` | replacement of the shared proofreading prompt (stage instructions are appended) |
 | `check_file` | full replacement of the `gameloc check` prompt |
+| `edit_file` | full replacement of the `gameloc edit` prompt |
 | `note_language` | language of reviewer notes (default: the target language) |
 
 Custom prompts may use the placeholders `{game}`, `{target}`, `{sources}`, `{priority}`, `{rules}`, `{note_language}`.

@@ -16,6 +16,29 @@ from .base import Completion, Provider, ProviderError, TransientError, classify
 
 log = logging.getLogger("gameloc")
 
+CODEX_BASE = Path(__file__).with_name("codex_base.md")
+"""Replaces Codex's coding-agent base instructions: the model gets the gameloc prompt and nothing else."""
+# Only the prompt reaches the model: no user config (MCP servers, profiles), AGENTS.md, skills, plugins,
+# hooks, memories, apps, browser, shell or other agent tools.
+_CODEX_FEATURES_OFF = (
+    "apps", "plugins", "hooks", "memories", "skill_search", "skill_mcp_dependency_install", "tool_suggest",
+    "multi_agent", "collaboration_modes", "goals", "browser_use", "browser_use_external", "in_app_browser",
+    "computer_use", "image_generation", "view_image", "shell_tool", "unified_exec", "sleep_tool",
+    "incremental_tools",
+)
+
+
+def codex_isolation() -> list[str]:
+    # --ignore-user-config skips only $CODEX_HOME/config.toml: an empty mcp_servers table also drops servers of a
+    # project .codex/config.toml, --ignore-rules the user and project execpolicy rules
+    args = ["--ignore-user-config", "--ignore-rules", "--enable", "skip_host_skill_discovery",
+            "-c", "mcp_servers={}", "-c", 'approval_policy="never"', "-c", "project_doc_max_bytes=0",
+            "-c", f'model_instructions_file="{CODEX_BASE.as_posix()}"',
+            "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false"]
+    for feature in _CODEX_FEATURES_OFF:
+        args += ["-c", f"features.{feature}=false"]
+    return args
+
 
 def _event_error(stdout: str) -> str:
     """Message of the last ``error``/``turn.failed`` event of ``codex exec --json``.
@@ -43,7 +66,8 @@ class CLIProvider(Provider):
     ``stdin``    send the prompt on stdin (default true; Windows command lines max out at 32k chars).
     ``env``      extra environment variables.
     ``conversation``  reuse a Codex exec session (default false; stdin and {output_file} required).
-    ``codex_extensions``  retain configured Codex skills, plugins and hooks (default false).
+    ``codex_extensions``  keep the user's Codex config, MCP servers, skills, plugins, hooks and tools
+                          (default false: see :func:`codex_isolation`).
 
     The reply is read from ``{output_file}`` when the command uses it, else from stdout.
     """
@@ -67,11 +91,11 @@ class CLIProvider(Provider):
             raise ValueError("conversation requires codex exec, stdin, {output_file}, final '-', "
                              "and persisted sessions")
         if codex and not options.get("codex_extensions", False):
-            self.command[2:2] = [
-                "--disable", "hooks", "--disable", "plugins", "--disable", "skill_search",
-                "--enable", "skip_host_skill_discovery", "-c", "skills.bundled.enabled=false",
-                "-c", "skills.include_instructions=false",
-            ]
+            extra = codex_isolation()
+            for flag in ("--ignore-user-config", "--ignore-rules"):  # a flag may be given only once
+                if flag in self.command:
+                    extra.remove(flag)
+            self.command[2:2] = extra
         self._session_id: str | None = None
         self._system: str | None = None
         self._model: str | None = None

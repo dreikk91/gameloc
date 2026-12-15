@@ -41,6 +41,16 @@ _LETTER = re.compile(r"[^\W\d_]")
 _BREAKS = {"\n", "\r\n", "\r", "\\n"}  # line-break tags, incl. a literal backslash-n
 
 
+def strip_reply(source: str, reply: str) -> str:
+    """Trim the model's padding but keep the source's own edge whitespace: a fragment the game joins
+    to an item name (" obtained!"), a full-width indent ("\\u3000\\u3000Look for..."), or, with
+    ``[tags] newlines = false``, an empty last row. A bare ``strip()`` ate all three."""
+    body = source.strip()
+    head = source[:len(source) - len(source.lstrip())] if body else ""
+    tail = source[len(source.rstrip()):] if body else ""
+    return head + reply.strip() + tail
+
+
 class TagMasker:
     """Replace tags with ``{0}``, ``{1}``... so the model cannot damage them."""
 
@@ -137,7 +147,20 @@ class Validator:
         """Replace Latin look-alike letters inside Cyrillic words (Cyrillic targets only)."""
         if not self.cyrillic:
             return text
-        return _CYRILLIC_WORD.sub(lambda m: m.group(0).translate(_HOMOGLYPHS), text)
+
+        def fix(part: str) -> str:
+            return _CYRILLIC_WORD.sub(lambda m: m.group(0).translate(_HOMOGLYPHS), part)
+
+        regex = self.masker.regex
+        if regex is None:
+            return fix(text)
+        # tags are contracts: "$k$pАле" keeps its Latin "p" although it touches a Cyrillic word
+        parts, pos = [], 0
+        for match in regex.finditer(text):
+            parts += [fix(text[pos:match.start()]), match.group(0)]
+            pos = match.end()
+        parts.append(fix(text[pos:]))
+        return "".join(parts)
 
     def fit_options(self, record: Record) -> dict[str, Any]:
         """``[fit]`` settings of the record's scene: the first matching rule overrides the defaults."""

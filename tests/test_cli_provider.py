@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from gameloc.providers import QuotaExhausted, TransientError
-from gameloc.providers.cli import CLIProvider
+from gameloc.providers.cli import CODEX_BASE, CLIProvider, codex_isolation
 
 
 def options(**extra):
@@ -98,12 +98,20 @@ def test_stateless_cli_unchanged(monkeypatch):
 @pytest.mark.parametrize("conversation", [False, True])
 def test_codex_disables_extensions_by_default(conversation):
     provider = CLIProvider(options(conversation=conversation))
-    assert provider.command[2:16] == [
-        "--disable", "hooks", "--disable", "plugins", "--disable", "skill_search",
-        "--enable", "skip_host_skill_discovery", "-c", "skills.bundled.enabled=false",
-        "-c", "skills.include_instructions=false",
-        "--sandbox", "read-only",
-    ]
+    extra = codex_isolation()
+    assert provider.command[2:2 + len(extra)] == extra
+    assert provider.command[2 + len(extra)] == "--sandbox"
+    for flag in ("--ignore-user-config", "--ignore-rules", "mcp_servers={}", "features.hooks=false",
+                 "features.plugins=false", "features.shell_tool=false",
+                 "project_doc_max_bytes=0"):
+        assert flag in extra
+    assert CODEX_BASE.is_file()
+
+
+def test_codex_user_config_flag_is_not_repeated():
+    config = options()
+    config["command"] = [*config["command"][:2], "--ignore-user-config", *config["command"][2:]]
+    assert CLIProvider(config).command.count("--ignore-user-config") == 1
 
 
 def test_codex_extensions_opt_in():

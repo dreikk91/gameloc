@@ -130,6 +130,10 @@ def test_cyrillic_homoglyphs() -> None:
     cfg = config_from_dict({"source": {"path": "x", "langs": {"en": "t"}}}, Path("."))
     validator = Validator(cfg, TagMasker.from_config(cfg.tags))
     assert validator.normalize("[panel=1]Несiть, сер Victor. OK, Pаз!") == "[panel=1]Несіть, сер Victor. OK, Раз!"
+    tagged = config_from_dict({"source": {"path": "x", "langs": {"en": "t"}},
+                               "tags": {"patterns": [r"\$k\$p"]}}, Path("."))
+    validator = Validator(tagged, TagMasker.from_config(tagged.tags))
+    assert validator.normalize("Так.$k$pАле нi.") == "Так.$k$pАле ні."  # a tag touching a word keeps its Latin
 
 
 def test_scene_packing(tmp_path: Path) -> None:
@@ -574,3 +578,145 @@ def test_fix_is_repeatable_and_reports_what_it_cannot_apply(tmp_path: Path) -> N
     path.write_text('[["a", "", "x"]]', encoding="utf-8")
     with pytest.raises(ValueError, match="empty old"):
         apply_fixes(cfg, path)
+
+
+def test_fix_applies_a_new_text_contained_in_the_old_one(tmp_path: Path) -> None:
+    cfg = _proofread_project(tmp_path)
+    path = tmp_path / "fixes.json"
+    path.write_text(json.dumps([["a", "Привіт", "Прив"]], ensure_ascii=False), encoding="utf-8")
+    assert apply_fixes(cfg, path) == {"changed": 1, "failed": 0, "unknown_ids": 0}
+    assert Store(cfg.work_dir).entries["a"]["text"] == "Прив<b></b>"
+    assert apply_fixes(cfg, path) == {"changed": 0, "failed": 0, "unknown_ids": 0}  # repeatable
+
+
+def test_edit_is_one_pass_with_its_own_log(tmp_path: Path) -> None:
+    cfg = _proofread_project(tmp_path)
+
+    def answer(system: str, user: str) -> str:
+        assert "editor" in system
+        return json.dumps([{"id": "1", "type": "style", "note": "x", "fix": "Вітаю{0}Шіон{1}!"}], ensure_ascii=False)
+
+    report = Checker(cfg, provider_factory=lambda: FakeProvider(answer), mode="edit").run(scenes=["s1"])
+    assert report["fixed"] == 1 and report["changes"].endswith("edit_changes.csv")
+    assert Store(cfg.work_dir).entries["a"]["status"] == "edited"
+    assert (cfg.work_dir / "edit.jsonl").exists() and not (cfg.work_dir / "check.jsonl").exists()
+
+
+def test_proofread_without_action_is_the_one_pass_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from gameloc import cli
+
+    cfg = config_from_dict(_project(tmp_path), tmp_path)
+    modes: list[str] = []
+
+    class FakeChecker:
+        def __init__(self, cfg: Config, **kwargs: object) -> None:
+            modes.append(str(kwargs.get("mode", "check")))
+
+        def run(self, **kwargs: object) -> dict[str, object]:
+            return {}
+
+    monkeypatch.setattr(cli, "load_config", lambda path: cfg)
+    monkeypatch.setattr(cli, "Checker", FakeChecker)
+    monkeypatch.setattr(cli, "proofread_auto", lambda cfg: modes.append("three-pass"))
+    for argv in (["proofread"], ["edit"], ["proofread", "--three-pass"]):
+        cli.run(cli.build_parser().parse_args(argv))
+    assert modes == ["check", "edit", "three-pass"]
+
+
+def test_translate_requires_characters_and_terms() -> None:
+    from gameloc.cli import require_glossary
+    from gameloc.glossary import Term
+
+    with pytest.raises(ValueError, match="no characters and no terms"):
+        require_glossary(Glossary([]))
+    with pytest.raises(ValueError, match="no terms"):
+        require_glossary(Glossary([Term(source="Kuon", target="Куон", character=True)]))
+    require_glossary(Glossary([Term(source="Kuon", target="Куон", character=True),
+                               Term(source="Yamato", target="Ямато")]))
+
+
+def test_init_template_translates_in_codex_sessions(tmp_path: Path) -> None:
+    from gameloc.cli import TEMPLATE
+    from gameloc.config import load_config
+
+    path = tmp_path / "gameloc.toml"
+    path.write_text(TEMPLATE, encoding="utf-8")
+    cfg = load_config(path)
+    options = cfg.provider_options()
+    assert (options["model"], options["conversation"], cfg.translate.session_chars) == ("gpt-6-luna", True, 16000)
+    assert cfg.glossary.characters and cfg.glossary.terms
+
+
+def test_short_scenes_share_a_session_and_its_header(tmp_path: Path) -> None:
+    (tmp_path / "strings.json").write_text(json.dumps({"strings": [
+        {"id": "a", "en": "Hello <b>Shion</b>!", "who": "Shion", "scene": "s1"},
+        {"id": "b", "en": "Bye, Shion.", "who": "Shion", "scene": "s2"},
+    ]}), encoding="utf-8")
+    (tmp_path / "chars.json").write_text(json.dumps([{"en": "Shion", "uk": "Шіон", "gender": "female"}]),
+                                         encoding="utf-8")
+    cfg = config_from_dict({"game": "Test", "target_lang": "uk", "glossary": {"characters": "chars.json"},
+                            "source": {"path": "strings.json", "records": "strings", "scene": "scene",
+                                       "speaker": "who", "langs": {"en": "en"}},
+                            "translate": {"merge_scenes": False}}, tmp_path)
+    prompts: list[str] = []
+
+    def answer(system: str, user: str) -> str:
+        prompts.append(user)
+        items = [json.loads(line) for line in user.splitlines() if line.startswith('{"id"')]
+        return json.dumps([{"id": i["id"], "text": "Привіт" + "".join(i.get("markers", []))} for i in items],
+                          ensure_ascii=False)
+
+    provider = FakeProvider(answer)
+    provider.conversation = True  # type: ignore[attr-defined]
+    provider._session_id = "session"  # type: ignore[attr-defined]
+    report = Translator(cfg, provider_factory=lambda: provider).run()
+    assert (report.translated, len(prompts), provider.resets) == (2, 2, 1)  # one session for both scenes
+    assert prompts[0].startswith("SCENE: s1") and "CHARACTERS:" in prompts[0]
+    assert prompts[1].startswith("SCENE: s2 (new dialogue") and "CHARACTERS:" not in prompts[1]
+
+
+def test_addressee_from_the_script_reaches_the_prompt_and_characters(tmp_path: Path) -> None:
+    (tmp_path / "strings.json").write_text(json.dumps({"strings": [
+        {"id": "a", "en": "You came back!", "who": "Shion", "to": ["Rai", "Mira"], "scene": "s1"},
+        {"id": "b", "en": "You came back!", "who": "Shion", "scene": "s1"},
+    ]}), encoding="utf-8")
+    (tmp_path / "chars.json").write_text(json.dumps([{"en": "Shion", "uk": "Шіон", "gender": "female"},
+                                                     {"en": "Rai", "uk": "Рай", "gender": "male"},
+                                                     {"en": "Mira", "uk": "Міра", "gender": "female"}]),
+                                         encoding="utf-8")
+    cfg = config_from_dict({"game": "Test", "target_lang": "uk", "glossary": {"characters": "chars.json"},
+                            "source": {"path": "strings.json", "records": "strings", "scene": "scene",
+                                       "speaker": "who", "addressee": "to", "langs": {"en": "en"}}}, tmp_path)
+    translator = Translator(cfg)
+    records = translator.project.records
+    assert records[0].addressee == "Rai, Mira" and records[0].content_key != records[1].content_key
+    prompt = translator.build_prompt(records)[0]
+    assert '"to":"Рай [male], Міра [female]"' in prompt and "- Rai → Рай" in prompt
+    from gameloc.cli import _status
+    assert {k: _status(cfg)[k] for k in ("dialogue_lines", "with_speaker", "with_addressee")} == {
+        "dialogue_lines": 2, "with_speaker": 2, "with_addressee": 1}
+
+
+def test_address_table_changes_over_the_game(tmp_path: Path) -> None:
+    (tmp_path / "strings.json").write_text(json.dumps({"strings": [
+        {"id": "a", "en": "Rai, wait.", "who": "Shion", "to": "Rai", "scene": "ch1_01"},
+        {"id": "b", "en": "Rai, wait.", "who": "Shion", "to": "Rai", "scene": "ch2_01"},
+    ]}), encoding="utf-8")
+    (tmp_path / "chars.json").write_text(json.dumps([{"en": "Shion", "uk": "Шіон", "gender": "female"},
+                                                     {"en": "Rai", "uk": "Рай", "gender": "male"}]), encoding="utf-8")
+    (tmp_path / "address.json").write_text(json.dumps([
+        {"speaker": "Shion", "to": "Rai", "form": "ви", "note": "-san, desu/masu"},
+        {"speaker": "Shion", "to": "Rai", "form": "ти", "from": "ch2"},
+        {"speaker": "Shion", "to": "Nobody", "form": "ти"},  # unknown character: ignored with a warning
+    ]), encoding="utf-8")
+    cfg = config_from_dict({"game": "Test", "target_lang": "uk",
+                            "glossary": {"characters": "chars.json", "address": "address.json"},
+                            "source": {"path": "strings.json", "records": "strings", "scene": "scene",
+                                       "speaker": "who", "addressee": "to", "langs": {"en": "en"}}}, tmp_path)
+    translator = Translator(cfg)
+    a, b = translator.project.records
+    assert "- Шіон → Рай: ви (-san, desu/masu)" in translator.build_prompt([a])[0]
+    second = translator.build_prompt([b])[0]
+    assert "- Шіон → Рай: ти" in second and ": ви" not in second
+    both = translator.build_prompt([a, b])[0]
+    assert "ви (-san, desu/masu) [in ch1_01]" in both and "ти [in ch2_01]" in both
