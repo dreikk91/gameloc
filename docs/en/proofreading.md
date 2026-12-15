@@ -1,6 +1,11 @@
-# Three-pass proofreading
+# Proofreading
 
 **English** | [Українська](../uk/proofreading.md)
+
+The default review is the [one-pass check](#one-pass-check): `gameloc check`, which a bare `gameloc proofread` also
+runs. Editing for style and flow is the same single pass with an editor's prompt: `gameloc edit`. The three-pass
+review described first below is optional: `gameloc proofread --three-pass` (the same as `proofread auto`) or its
+actions.
 
 Proofreading runs as three independent passes, each with its own prompt and answer validation:
 
@@ -96,6 +101,13 @@ gameloc proofread next resolve           # or by hand / with an outside agent: n
 
 Edit `review.json` before `resolve` to drop lines a human should handle. Lines whose draft changed since
 the snapshot are skipped.
+
+## One-pass edit
+
+`gameloc edit` works exactly like `check` (same scenes, sessions, validation and one retry of a rejected fix) with an
+editor's prompt: besides the check's problem types it rewrites `style` (flat or over-literal wording, a voice that does
+not fit the speaker, a joke that does not land). Fixes get status `edited`; the log is `edit.jsonl`, the list
+`edit_changes.csv`, the prompt `[prompt] edit_file`. Run it after `check` and read a sample of the changes.
 
 ## One-pass check
 

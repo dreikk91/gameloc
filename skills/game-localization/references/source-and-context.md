@@ -71,8 +71,12 @@ usually ends where one region has an extra repeated line. Re-run the marker scan
 
 First take what the engine states for free: characters entering, leaving and clearing the screen give the people
 present at each turn; one other person present is normally the addressee; a camera "look at" command names whom the
-speaker turns to. Pass these as context fields (`to`, `present`, `looks_at`) and tell the model that without them the
-participants are the scene's cast. Check what each field really encodes (a model id is not a gender).
+speaker turns to; a name in the vocative, a talk command with a target actor or a reply window opened for one
+character settle it too. Put the settled addressee into `[source] addressee` (`to`) and the rest into context fields
+(`present`, `looks_at`); without `to` the model takes the participants from the scene's cast. When the script does
+not settle it (a crowd, an off-screen voice, a branch whose target is set at runtime), leave `to` empty: an empty
+field costs nothing, a wrong one forces a wrong gender. Check what each field really encodes (a model id is not a
+gender).
 
 Build a model-annotated table only after an A/B on hard scenes shows that translating whole scenes with engine speakers and the cast
 gets addressees wrong (see SKILL.md); with named speaker windows it may add nothing but cost.

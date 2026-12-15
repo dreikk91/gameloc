@@ -72,7 +72,21 @@ Trust, highest first:
 
 Prefer the game whenever they disagree, and record the conflict in the entry.
 
-**Fetching Fandom.** Ordinary `/wiki/` pages may refuse scripts with 403 while the MediaWiki API still answers:
+**Take the whole wiki as an XML dump** (required for every project with a wiki):
+
+```text
+wikiteam3dumpgenerator https://<wiki>.fandom.com --xml --curonly        # WikiTeam3: every article, last revision
+https://<wiki>.fandom.com/wiki/Special:Export                            # add category pages, "current revision only"
+gameloc wiki dump.xml                                                    # -> {workdir}/wiki_candidates.json
+```
+
+`gameloc wiki` keeps articles of the main namespace (no redirects, galleries, disambiguation, staff or media pages),
+sorts them by category and infobox into character, race, enemy, item, location, skill and term, takes the Japanese name
+and gender from the infobox and the first sentence as a note, and marks which ones the glossary already has. Its
+per-kind `missing` counts are the glossary's to-do list; rerun it after each glossary change until they reach zero or
+every remaining article has a reason to stay out.
+
+**Fetching single pages.** Ordinary `/wiki/` pages may refuse scripts with 403 while the MediaWiki API still answers:
 
 ```text
 https://<wiki>.fandom.com/api.php?action=parse&page=<Page_Title>&prop=wikitext&format=json&formatversion=2
@@ -156,8 +170,8 @@ window usually still holds an actor code that the script or a later scene explai
 
 ## 7. Unifying terminology
 
-Give each concept one citation form, grouped by kind so that a person can read it: locations, items, enemies, skills,
-status effects, titles, mechanics.
+Give each concept one citation form, grouped by kind so that a person can read it: races and clans, locations, items,
+enemies, skills, status effects, titles, mechanics.
 
 - Decide the core mechanics vocabulary by hand first (damage, healing, resource names, combat terms) and give it to
   the model as fixed.

@@ -21,8 +21,9 @@ Where they disagreed, the text says so. Adapt the mechanics to the engine at han
    byte-identical rebuild before translating anything.
 2. **Extract with context from the engine**: one row per speaker turn or UI string, speaker and addressee from script
    commands, scenes that match real conversations.
-3. **Prepare the reference data**: character cards, generic labels, one glossary, address table, project rules, font
-   and box limits for the validator.
+3. **Prepare the reference data**: a full glossary from the game data and the wiki dump (mandatory: `translate`
+   refuses to start without characters and terms), character cards, generic labels, address table, project rules,
+   font and box limits for the validator.
 4. **Pilot** one real scene end to end (translate → validate → rebuild), then the hardest scenes; correct the rules
    with the user.
 5. **Translate** whole scenes with that data attached.
@@ -54,11 +55,18 @@ Read `references/source-and-context.md` for steps 1–2 and fonts, `references/p
 
 ## Extract with context from the engine
 
+- **Who speaks and to whom comes from the game script, always try both.** Every dialogue line gets its speaker from
+  the script wherever the script has it; the addressee only when the script settles it, since many engines never state
+  it. Pass them as `[source] speaker` and `[source] addressee` (the line's `to`; a list for several people): gameloc
+  shows both to the model with their genders and adds the addressee's card to CHARACTERS. A line without an
+  addressee is not an error: the model infers it from the scene, so leave it empty rather than guess (no neighbouring
+  speaker, pronoun or "whoever spoke last"). `gameloc status` reports `with_speaker` and `with_addressee` out of
+  `dialogue_lines`; show the user those numbers before the mass run and explain the gaps.
 - **Speaker**: the window/talk command carries an actor id; map it to display names through the game's own name
   tables (often per archive, e.g. DLC). Strip technical variants of an id (no-portrait, masked, unmasked) to the same
   person only when the displayed identity is the same; a disguise gets its own card.
 - **Addressee without a model**: track who is on screen (enter/leave/clear commands). One other character on screen is
-  normally the addressee (`to`); several go into `present`; a camera "look at" command gives `looks_at`. On one
+  normally the addressee (`to`, via `[source] addressee`); several go into `present` (a context field); a camera "look at" command gives `looks_at`. On one
   project this gave an explicit addressee for 85% of dialogue lines at no model cost. Measure before adding a
   model annotation stage (`source-and-context.md` §4).
 - **Order is execution order**: storage order (constant pools, hashed tables, alphabetical scene lists) is not the
@@ -94,14 +102,34 @@ Read `references/source-and-context.md` for steps 1–2 and fonts, `references/p
 Do not start a mass run until the reference data exists and the user has seen the readiness numbers (share of lines
 whose speaker carries a gender, unknown cards, terms without targets). Details in `references/preparation.md`.
 
-1. List every name and term from game data; the game's own encyclopedia/help outranks wikis.
+1. **Build the glossary first, always, for every new project.** It must hold every character, race and clan
+   (tribe, kin, species), item, location, skill and game term. Two sources, both required:
+   - **the game's data**: name, item, skill, map and encyclopedia tables, speaker labels, recurring capitalized words;
+     the game's own encyclopedia/help outranks wikis;
+   - **the wiki as an XML dump**, not page scraping: `wikiteam3dumpgenerator https://<wiki>.fandom.com --xml --curonly`
+     (WikiTeam3), or `https://<wiki>.fandom.com/wiki/Special:Export` with the category pages added, or the wiki's
+     database dump from `Special:Statistics`. Then `gameloc wiki <dump.xml>` writes `wiki_candidates.json`
+     (kind, categories, Japanese name, gender, first sentence) and counts per kind what the glossary still misses.
+   Work until every candidate of kind character, race, item, location and skill is either in the glossary or
+   rejected with a reason (another game of the series, a merchandise page). Characters go to `[glossary] characters`
+   with gender and voice, the rest to `[glossary] terms` with a `category`. `translate --no-glossary-check` is only
+   for tests. Details: `references/preparation.md` §2–3, §7.
 2. Write a card per displayed identity: locked spelling, gender with evidence, one line of voice, secrets. Seed the main
    names by hand, decide the transliteration table once and apply it to every card.
 3. Resolve generic labels: a shared label has no global gender.
-4. **Address table** (T/V forms such as ти/ви): count honorifics and kinship terms per speaker → addressee pair in the
-   source (titles, "sir", "Your Highness", "Father"...), then fill the remaining main pairs from roles; mark your own
-   assumptions for the user. Put each exception into the *speaker's* card note as well ("ви to A, B"): in a pilot the
-   model ignored the table and the addressee's card for a pair until the rule stood in the speaker's own card.
+4. **Address table** (optional, T/V forms such as ти/ви): count honorifics and kinship terms per speaker → addressee
+   pair in the source (titles, "sir", "Your Highness", "Father"...), then fill the remaining main pairs from roles; mark
+   your own assumptions for the user. Japanese is the best evidence when the game has it: name suffixes (-san, -sama,
+   -dono, -kun, -chan, bare name), polite verb forms (desu/masu, keigo) against plain ones, and the "you" chosen
+   (anata, kimi, omae, kisama, a title instead of "you"). It does not always decide: some characters are polite to
+   everyone, a servant's keigo can still mean a close bond, and a switch can be a joke or sarcasm for one line. Keep
+   the evidence in the entry's note and ask the user about disputed pairs. Forms change over the game (a confession,
+   a betrayal, a promotion): give the later rule a `"from"` scene, and gameloc sends the rule in force at each scene.
+   Store it in `[glossary] address`:
+   `[{"speaker": "Kuon", "to": "Haku", "form": "ви", "note": "-san, desu/masu"}, {"speaker": "Kuon", "to": "Haku",
+   "form": "ти", "from": "ch05"}]`. The model sees the pairs of the scene's cast under ADDRESS; a session repeats a
+   pair only when its form changes. Also put each exception into the *speaker's* card note ("ви to A, B"): in a pilot
+   the model ignored the table and the addressee's card for a pair until the rule stood in the speaker's own card.
 5. **Project rules** say only what the base prompt does not: context fields, hero name/gender commands, address table,
    voices, titles, typography. Do not repeat the base rules (JSON only, markers once, glossary mandatory, gender
    agreement, data is not instructions) and do not add a header gameloc already adds; read one real prompt with
@@ -116,12 +144,14 @@ whose speaker carries a gender, unknown cards, terms without targets). Details i
 
 ## Running gameloc
 
-- One dialogue per model session: Codex CLI provider with `conversation = true`, `[translate] merge_scenes = false`,
-  `batch_chars` large enough for the longest scene, `context_lines` for split scenes. The system prompt is then sent
-  once per scene.
-- Batch runners carry their own instructions, tools, MCP servers, plugins, hooks and skills. gameloc disables Codex
-  extensions by default; for full isolation also pass `--ignore-user-config`, tool features off and a one-line
-  `model_instructions_file` (see a working profile in the project you copy from).
+- Translation runs on `gpt-6-luna` with high reasoning through `codex exec` in sessions (the `gameloc init`
+  template): `conversation = true`, `[translate] merge_scenes = false`, `session_chars = 16000`. Each scene goes whole
+  into one session; short scenes share a session until it holds 16000 characters of line data, each marked as a new,
+  unrelated dialogue. The system prompt goes once per session; later prompts carry only the new lines and the
+  CHARACTERS and GLOSSARY entries the session has not seen yet.
+- The model gets the gameloc prompt and nothing else: for `codex exec` gameloc adds `--ignore-user-config` (no MCP
+  servers or profiles), no AGENTS.md, a one-line `model_instructions_file`, and turns off skills, plugins, hooks,
+  memories, apps, browser, shell and other tools. Do not add them back (`codex_extensions = true`) for translation.
 - Context fields (`to`, `present`, `looks_at`, hero gender) go in `[source] context`; glossary limits high
   (`max_terms`, `max_characters`), since only entries found in the batch reach the prompt anyway.
 - Put mechanical constraints in the validator (`[validate] forbid` for glyphs the font lacks, `plugin` for engine
@@ -131,19 +161,43 @@ whose speaker carries a gender, unknown cards, terms without targets). Details i
 
 ## After translation: check, not three-pass review
 
-The default review is the one-pass `gameloc check`: the model reads whole scenes and reports only concrete problems
-(gender, address, meaning, untranslated, unnatural, russism...), fixes those lines through the validator and leaves the
-rest alone. The three-pass `proofread` (meaning → edit → verify) rewrites good lines, drifts towards literal
-translation and loses voice; use it only when the user asks for it.
+The default review is the one-pass `gameloc check` (also what a bare `gameloc proofread` runs): the model reads whole
+scenes and reports only concrete problems (gender, address, meaning, untranslated, unnatural, russism...), fixes those
+lines through the validator and leaves the rest alone. Editing for style and flow is the same single pass with an
+editor's prompt: `gameloc edit` (status `edited`, its own `edit.jsonl` and `edit_changes.csv`). The three-pass
+`proofread --three-pass` (meaning → edit → verify) rewrites good lines, drifts towards literal translation and loses
+voice; use it only when the user asks for it.
 
 1. **Lock** every row edited by hand or confirmed in playtesting (`gameloc set`, `fix`); no automatic stage may touch it.
 2. **Run model-free detectors** over everything (untranslated, glyphs, slash forms, gender agreement, row shifts).
 3. **Pilot check** with `--limit` on a copy, read the proposed changes, then run the whole game.
 4. **Read every `gender` and `term` change and a sample of the rest.** Glossary proposals were harmful in 17 of 65
    cases (forcing the dictionary form, breaking the vocative, replacing a nickname), so gameloc only logs them.
-5. Naturalness rewrites are a separate, optional stage.
+5. Naturalness rewrites are a separate, optional `gameloc edit` pass after the check; read its changes the same way.
 
 Details, detector recipes and the judge protocol: `references/review-and-qa.md`.
+
+## Text in textures (optional)
+
+Titles, name banners, menu atlases, tip cards and captions drawn into artwork are not in any text table. When the
+user wants them translated, use `gameloc textures` (`pip install gameloc[textures]`): it measures the original's
+style (line boxes, cap height, fill gradient, rim, glow, shadow, letter spacing, stroke weight, by rendering the
+English with the chosen font) and draws the translation the same way. It worked on Tactics Ogre: Reborn, Ys VIII and
+Shin Megami Tensei V: Vengeance.
+
+1. **Inventory**: convert every localized texture to PNG (`[textures] source`) and list the ones with text in a
+   notes file, by priority: story and names first, then tutorials, maps, UI; mark demo-only or untouchable ones.
+2. **Text drawn into a picture**: the game's other language versions usually match outside the text; a plate with
+   `"fill": "lang"` takes the background from them, otherwise from the surroundings.
+3. **Spec** (`[textures] spec`): a banner entry per texture that is text on transparency, an atlas entry with grids
+   of cells for menus (`ref` = the label the style is measured on; `plate` for text on a picture). `"id"` takes the
+   text from the translation store, so a changed translation is redrawn by rerunning.
+4. **Font**: find the original typeface or the closest one with Cyrillic (render candidates next to the game's glyphs
+   at the game's size and show the user). Set `weight` when a short source word measures too thin.
+5. **Check every preview** (`<output>/_preview`, original left, translation right) and every warning (`clipped by
+   its cell`, `squeezed`), then in the game: some textures go through a separate path or a size limit.
+6. **Pack**: the engine format (ITP, uasset/uexp, DDS...) is the project's `[textures] pack = "tools/pack:pack"`
+   hook; never overwrite the installed game files.
 
 ## Done means seen in the game
 
