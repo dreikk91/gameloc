@@ -41,6 +41,16 @@ _LETTER = re.compile(r"[^\W\d_]")
 _BREAKS = {"\n", "\r\n", "\r", "\\n"}  # line-break tags, incl. a literal backslash-n
 
 
+def strip_reply(source: str, reply: str) -> str:
+    """Trim the model's padding but keep the source's own edge whitespace: a fragment the game joins
+    to an item name (" obtained!"), a full-width indent ("\\u3000\\u3000Look for..."), or, with
+    ``[tags] newlines = false``, an empty last row. A bare ``strip()`` ate all three."""
+    body = source.strip()
+    head = source[:len(source) - len(source.lstrip())] if body else ""
+    tail = source[len(source.rstrip()):] if body else ""
+    return head + reply.strip() + tail
+
+
 class TagMasker:
     """Replace tags with ``{0}``, ``{1}``... so the model cannot damage them."""
 

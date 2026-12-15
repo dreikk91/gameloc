@@ -16,7 +16,7 @@ from pathlib import Path
 from shutil import rmtree
 from typing import Any
 
-from . import __version__
+from . import __version__, wiki
 from .check import Checker
 from .config import Config, load_config
 from .glossary import Glossary
@@ -34,7 +34,7 @@ TEMPLATE = '''# gameloc project file. Paths are relative to this file.
 game = "My Game"
 target_lang = "uk"
 workdir = "gameloc_work"            # checkpoints, logs, proofreading runs, output
-provider = "openai"            # a [providers.NAME] profile below or a bare type
+provider = "codex-luna-high"   # a [providers.NAME] profile below or a bare type
 
 [source]
 path = "strings/*.json"        # file or glob: .json .jsonl .csv .tsv .po
@@ -54,22 +54,43 @@ en = "text"
 path = "{workdir}/output/{relpath}"
 # field = "uk"                 # default: source.target or the primary text field
 
-[glossary]
-# characters = ["glossary/characters.json"]
-# terms = ["glossary/*.json"]
+[glossary]                     # required: translate refuses to start without characters and terms
+characters = ["glossary/characters.json"]
+terms = ["glossary/terms.json"]   # races and clans, items, locations, skills, game terminology
+# Build them from the game's data and the wiki dump first: gameloc wiki <dump.xml> lists what is missing.
+# address = ["glossary/address.json"]   # optional: ти/ви per pair, may change from a given scene on
 
 [tags]
 # patterns = ['\\[[^\\]]+\\]']   # engine-specific tags on top of the defaults
 
-[translate]
-max_chars = 6000
-workers = 1
+[translate]                    # each scene goes whole into one session; short scenes share a session
+group_by_scene = true
+merge_scenes = false
+session_chars = 16000          # characters of line data per shared session (conversation providers)
+max_records = 40
+batch_chars = 12000
+context_lines = 12
+workers = 4
 
-[proofread]
-max_chars = 12000
+[proofread]                    # gameloc check / gameloc edit: one pass, same sessions
+max_records = 40
+batch_chars = 24000
+context_lines = 12
+workers = 4
 
 [prompt]
 # rules = "Use the informal 'ти' between friends."
+
+[providers.codex-luna-high]
+# codex exec in sessions: the system prompt goes once per session, later prompts carry only new data.
+# gameloc adds the isolation flags itself (no user config, MCP, plugins, hooks, skills, AGENTS.md or tools).
+type = "cli"
+model = "gpt-6-luna"
+conversation = true
+timeout = 900
+retries = 2
+command = ["codex", "exec", "--model", "{model}", "--sandbox", "read-only", "--skip-git-repo-check",
+           "--color", "never", "-c", 'model_reasoning_effort="high"', "--output-last-message", "{output_file}", "-"]
 
 [providers.openai]
 type = "openai"
@@ -84,6 +105,16 @@ rpm = 10
 type = "ollama"
 model = "qwen3:14b"
 '''
+
+
+def require_glossary(glossary: Glossary) -> None:
+    """A translation without locked names and terms has to be repaired line by line afterwards."""
+    missing = [name for name, found in (("characters", glossary.characters),
+                                        ("terms", len(glossary.terms) > len(glossary.characters))) if not found]
+    if missing:
+        raise ValueError(f"the glossary has no {' and no '.join(missing)}: build [glossary] from the game data and "
+                         "the wiki first (gameloc wiki <dump.xml> lists the articles it misses), "
+                         "or pass --no-glossary-check")
 
 
 def _status(cfg: Config) -> dict[str, Any]:
@@ -101,7 +132,11 @@ def _status(cfg: Config) -> dict[str, Any]:
                 stale += 1
             pending_by_scene[record.scene or "-"] += 1
     errors = sum(1 for _ in open(store.errors_path, encoding="utf-8")) if store.errors_path.exists() else 0
+    dialogue = [r for r in translatable if r.scene in project.dialogue_scenes]
     return {"records": len(project.records), "translatable": len(translatable),
+            # who speaks and to whom, as resolved from the game script: gaps are lines the model must guess
+            "dialogue_lines": len(dialogue), "with_speaker": sum(1 for r in dialogue if r.speaker),
+            "with_addressee": sum(1 for r in dialogue if r.addressee),
             "done": sum(statuses.values()), "by_status": dict(statuses),
             "pending": sum(pending_by_scene.values()), "stale_source_changed": stale,
             "error_log_lines": errors, "pending_top_scenes": dict(pending_by_scene.most_common(10))}
@@ -130,7 +165,7 @@ def audit(cfg: Config, requeue: bool = False, terms: bool = False) -> dict[str, 
         if text is None or not record.translatable:
             continue
         problems = validator.problems(record, text)
-        folded = text.casefold()
+        folded = masker.strip(text).casefold()
         problems += [f"'{variant}' should be '{term.target}'" for term, variant, pattern in forbidden
                      if pattern.search(folded)]
         if terms:
@@ -377,7 +412,7 @@ def _print(value: Any) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="gameloc", description="gameloc: AI translation and three-pass proofreading of game text.")
+        prog="gameloc", description="gameloc: AI translation and one-pass checking and editing of game text.")
     parser.add_argument("-c", "--config", type=Path, default=Path("gameloc.toml"),
                         help="project file (default: gameloc.toml)")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -397,6 +432,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, help="parallel requests")
     p.add_argument("--retranslate", action="store_true", help="redo already translated records")
     p.add_argument("--dry-run", action="store_true", help="print the first prompt, call nothing")
+    p.add_argument("--no-glossary-check", action="store_true",
+                   help="translate even without characters and terms in the glossary")
+
+    p = commands.add_parser("wiki", help="glossary candidates from MediaWiki XML dumps, and what the glossary misses")
+    p.add_argument("dumps", type=Path, nargs="+", help="Special:Export or WikiTeam3 --xml --curonly dumps")
+    p.add_argument("--out", type=Path, help="default: {workdir}/wiki_candidates.json")
+
+    p = commands.add_parser("textures", help="redraw the text of textures in the original style ([textures] spec)")
+    p.add_argument("names", nargs="*", help="only these files (path or file name)")
 
     p = commands.add_parser("test", help="send a tiny request to check a provider")
     p.add_argument("--provider")
@@ -413,13 +457,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("pattern")
     p.add_argument("--limit", type=int, default=50)
 
-    p = commands.add_parser("check", help="one pass over stored translations: fix lines with a concrete problem")
-    p.add_argument("--scene", nargs="+", help="only these scenes (prefix match)")
-    p.add_argument("--limit", type=int, help="check at most N lines")
-    p.add_argument("--provider")
-    p.add_argument("--model")
-    p.add_argument("--workers", type=int)
-    p.add_argument("--dry-run", action="store_true", help="print the first prompt, call nothing")
+    for name, help_text in (("check", "one pass over stored translations: fix lines with a concrete problem"),
+                            ("edit", "one editing pass: rewrite lines that do not read like a native game script")):
+        p = commands.add_parser(name, help=help_text)
+        p.add_argument("--scene", nargs="+", help="only these scenes (prefix match)")
+        p.add_argument("--limit", type=int, help=f"{name} at most N lines")
+        p.add_argument("--provider")
+        p.add_argument("--model")
+        p.add_argument("--workers", type=int)
+        p.add_argument("--dry-run", action="store_true", help="print the first prompt, call nothing")
 
     commands.add_parser("export", help="write translations into copies of the game files")
 
@@ -441,8 +487,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("sheet-import", help="import edited translations from a review CSV")
     p.add_argument("path", type=Path)
 
-    proof = commands.add_parser("proofread", help="three-pass proofreading").add_subparsers(
-        dest="action", required=True)
+    p = commands.add_parser("proofread", help="review: a one-pass check by default; --three-pass or an action "
+                                              "below for meaning -> edit -> verify runs")
+    p.add_argument("--three-pass", action="store_true", help="same as 'proofread auto'")
+    proof = p.add_subparsers(dest="action")
     p = proof.add_parser("prepare", help="snapshot translated lines and create meaning packets")
     p.add_argument("run", type=Path, nargs="?")
     p.add_argument("--scene", nargs="+")
@@ -495,18 +543,35 @@ def run(args: argparse.Namespace) -> Any:
         path = cfg.work_dir / "stats.json"
         return read_json(path) if path.exists() else {}
     if args.command == "translate":
+        if not (args.dry_run or args.no_glossary_check):
+            require_glossary(Glossary.load(cfg))
         if args.workers:
             cfg.translate.workers = args.workers
         report = Translator(cfg, provider=args.provider, model=args.model).run(
             scenes=args.scene, ids=set(args.ids) if args.ids else None, limit=args.limit,
             retranslate=args.retranslate, dry_run=args.dry_run)
         return vars(report)
+    if args.command == "wiki":
+        try:
+            glossary: Glossary | None = Glossary.load(cfg)
+        except FileNotFoundError:
+            glossary = None
+        rows = wiki.candidates(args.dumps, glossary)
+        out = args.out or cfg.work_dir / "wiki_candidates.json"
+        write_json(out, rows)
+        return {"candidates": str(out), "by_kind": wiki.summary(rows)}
+    if args.command == "textures":
+        try:
+            from .textures.redraw import Redrawer
+        except ImportError as exc:
+            raise RuntimeError(f"{exc.name} is missing: pip install gameloc[textures]") from exc
+        return Redrawer(cfg).run(args.names)
     if args.command == "test":
         return test_provider(cfg, args.provider, args.model)
-    if args.command == "check":
+    if args.command in ("check", "edit"):
         if args.workers:
             cfg.proofread.workers = args.workers
-        return Checker(cfg, provider=args.provider, model=args.model).run(
+        return Checker(cfg, provider=args.provider, model=args.model, mode=args.command).run(
             scenes=args.scene, limit=args.limit, dry_run=args.dry_run)
     if args.command == "audit":
         return audit(cfg, args.requeue, args.terms)
@@ -528,6 +593,8 @@ def run(args: argparse.Namespace) -> Any:
         return names(cfg, args.apply, args.max_len)
 
     # proofread
+    if args.action is None:
+        return proofread_auto(cfg) if args.three_pass else Checker(cfg).run()
     if args.action == "prepare":
         run_dir = args.run or _new_run(cfg)
         return Proofreader(cfg, run_dir).prepare(scenes=args.scene, include_proofread=args.include_proofread,

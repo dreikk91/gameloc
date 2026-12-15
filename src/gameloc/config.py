@@ -69,6 +69,8 @@ class SourceConfig:
     """Field grouping lines into scenes; ``@file`` uses the file name."""
     scene_pattern: str | None = None
     speaker: str | None = None
+    addressee: str | None = None
+    """Field naming whom the line is said to (a name or a list of names), resolved from the game script."""
     context: list[str] = field(default_factory=list)
     max_length: str | None = None
     target: str | None = None
@@ -92,12 +94,15 @@ class OutputConfig:
 class GlossaryConfig:
     terms: list[str] = field(default_factory=list)
     characters: list[str] = field(default_factory=list)
+    address: list[str] = field(default_factory=list)
+    """Optional forms of address between characters: ``[{"speaker", "to", "form", "from"?, "note"?}]``."""
     max_terms: int = 30
     max_characters: int = 12
 
     def __post_init__(self) -> None:
         self.terms = _as_list(self.terms)
         self.characters = _as_list(self.characters)
+        self.address = _as_list(self.address)
 
 
 @dataclass
@@ -128,6 +133,24 @@ class ValidateConfig:
 
 
 _FIT_KEYS = {"widths", "default_width", "max_width", "max_lines", "wrap"}
+
+
+@dataclass
+class TexturesConfig:
+    """``gameloc textures``: redraw the text of textures in the original style (see gameloc.textures.redraw)."""
+
+    spec: str | None = None
+    """JSON list of banners and atlases to redraw."""
+    source: str = "gfx"
+    """Folder of the original textures as PNG: ``<source>/<file>.png``."""
+    output: str = "{workdir}/textures"
+    fonts: list[str] = field(default_factory=lambda: ["fonts"])
+    """Font folders of the project, searched before the system fonts."""
+    pack: str | None = None
+    """``module:function(img, file, cfg)`` that writes the engine's texture format."""
+
+    def __post_init__(self) -> None:
+        self.fonts = _as_list(self.fonts)
 
 
 @dataclass
@@ -175,6 +198,11 @@ class TranslateConfig:
     """CHARACTERS lists the whole scene's speakers and mentioned characters, not just the batch's."""
     context_lines: int = 0
     """Earlier lines of the scene shown (read-only) when a batch starts mid-scene."""
+    session_chars: int = 16000
+    """Conversation providers: neighbouring scenes share one session up to this many characters of line data
+    (0 = one session per scene). Scenes are never cut: a longer scene gets a session of its own."""
+    session_by_file: bool = False
+    """With ``session_chars``: only scenes of the same source file share a session."""
 
 
 @dataclass
@@ -189,6 +217,8 @@ class ProofreadConfig:
     """A packet that continues a scene gets this many preceding lines, in their latest version."""
     max_records: int = 0
     """At most this many lines to review per packet (0: only ``max_chars`` limits)."""
+    check_chars: int = 0
+    """``check``: several whole scenes share one message up to this many characters (0 = one scene per message)."""
 
 
 @dataclass
@@ -198,6 +228,7 @@ class PromptConfig:
     translate_file: str | None = None
     proofread_file: str | None = None
     check_file: str | None = None
+    edit_file: str | None = None
     note_language: str | None = None
 
 
@@ -215,6 +246,7 @@ class Config:
     tags: TagConfig = field(default_factory=TagConfig)
     validate: ValidateConfig = field(default_factory=ValidateConfig)
     fit: FitConfig = field(default_factory=FitConfig)
+    textures: TexturesConfig = field(default_factory=TexturesConfig)
     translate: TranslateConfig = field(default_factory=TranslateConfig)
     proofread: ProofreadConfig = field(default_factory=ProofreadConfig)
     prompt: PromptConfig = field(default_factory=PromptConfig)
@@ -296,7 +328,8 @@ def config_from_dict(data: dict[str, Any], root: Path) -> Config:
 
     sections: dict[str, Any] = {}
     for name, cls in (("output", OutputConfig), ("glossary", GlossaryConfig), ("tags", TagConfig),
-                      ("validate", ValidateConfig), ("fit", FitConfig), ("translate", TranslateConfig),
+                      ("validate", ValidateConfig), ("fit", FitConfig), ("textures", TexturesConfig),
+                      ("translate", TranslateConfig),
                       ("proofread", ProofreadConfig), ("prompt", PromptConfig)):
         sections[name] = _section(cls, data.pop(name, None), name)
     providers = data.pop("providers", None) or {}

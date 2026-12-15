@@ -67,9 +67,10 @@ class Term:
 
     def line(self) -> str:
         gender = f" [{self.gender_label}]" if self.gender_label else ""
+        never = f" [never: {', '.join(self.forbidden)}]" if self.forbidden else ""
         if self.character:
-            return f"- {self.source} → {self.target}{gender}" + (f": {self.note}" if self.note else "")
-        return f"- {self.source} → {self.target}{gender}" + (f" ({self.note})" if self.note else "")
+            return f"- {self.source} → {self.target}{gender}{never}" + (f": {self.note}" if self.note else "")
+        return f"- {self.source} → {self.target}{gender}{never}" + (f" ({self.note})" if self.note else "")
 
 
 def _first(entry: dict[str, Any], keys: Iterable[str]) -> str:
@@ -97,9 +98,22 @@ def _entries(data: Any) -> Iterator[dict[str, Any]]:
             yield {"source": name, **value}
 
 
+@dataclass
+class Address:
+    """How ``speaker`` addresses ``to`` (e.g. ти / ви), from scene ``start`` on (a scene-name prefix; "" = always).
+    A later rule for the same pair, by scene order, replaces an earlier one."""
+    speaker: str
+    to: str
+    form: str
+    start: str = ""
+    note: str = ""
+
+
 class Glossary:
-    def __init__(self, terms: list[Term], max_terms: int = 30, max_characters: int = 12) -> None:
+    def __init__(self, terms: list[Term], max_terms: int = 30, max_characters: int = 12,
+                 address: list[Address] | None = None) -> None:
         self.terms = terms
+        self.address = address or []
         self.characters = [term for term in terms if term.character]
         self.max_terms = max_terms
         self.max_characters = max_characters
@@ -149,7 +163,17 @@ class Glossary:
                             gender=gender, speech=speech, note="; ".join(notes)[:200],
                             key=str(entry.get("key") or entry.get("id") or source),
                             character=character or bool(gender or speech), forbidden=forbidden))
-        return cls(terms, cfg.glossary.max_terms, cfg.glossary.max_characters)
+        address = []
+        for pattern in cfg.glossary.address:
+            for path in cfg.glob(pattern):
+                if not path.exists():
+                    raise FileNotFoundError(f"address table not found: {path}")
+                for entry in read_json(path):
+                    if not all(isinstance(entry.get(k), str) and entry[k].strip() for k in ("speaker", "to", "form")):
+                        raise ValueError(f"{path}: address entries need speaker, to and form: {entry}")
+                    address.append(Address(entry["speaker"].strip(), entry["to"].strip(), entry["form"].strip(),
+                                           str(entry.get("from") or "").strip(), str(entry.get("note") or "").strip()))
+        return cls(terms, cfg.glossary.max_terms, cfg.glossary.max_characters, address)
 
     def find_character(self, name: str) -> Term | None:
         return self._by_name.get(name.strip().casefold()) if name else None

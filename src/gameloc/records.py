@@ -27,6 +27,8 @@ class Record:
     file: str = ""
     scene: str = ""
     speaker: str = ""
+    addressee: str = ""
+    """Whom the line is said to; several people are joined with ", "."""
     context: dict[str, str] = field(default_factory=dict)
     max_length: int | None = None
     existing: str | None = None
@@ -43,9 +45,14 @@ class Record:
         return sha256(dumps(self.texts))
 
     @property
+    def people(self) -> list[str]:
+        """Speaker and addressees, for the CHARACTERS lookup."""
+        return [self.speaker, *self.addressee.split(", ")] if self.addressee else [self.speaker]
+
+    @property
     def content_key(self) -> str:
-        """Identical lines said by the same speaker share one translation."""
-        return sha256(dumps([self.texts, self.speaker]))
+        """Identical lines said by the same speaker to the same addressee share one translation."""
+        return sha256(dumps([self.texts, self.speaker, *([self.addressee] if self.addressee else [])]))
 
 
 class Project:
@@ -135,6 +142,9 @@ class Project:
                 record.scene = self._scene(row, rel, local_id, scene_pattern, multi)
                 if src.speaker:
                     record.speaker = str(get_path(row, src.speaker) or "")
+                if src.addressee:
+                    value = get_path(row, src.addressee) or ""
+                    record.addressee = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
                 for spec in src.context:
                     value = get_path(row, spec)
                     if value not in (None, ""):

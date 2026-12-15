@@ -1,13 +1,16 @@
 [project]
 name = "gameloc"
 version = "0.1.0"
-description = "gameloc: engine-agnostic AI translation and three-pass proofreading for video game text (Unity, Unreal, custom engines)."
+description = "gameloc: engine-agnostic AI translation of video game text in model sessions, with one-pass check and editing, wiki-based glossaries and texture redrawing (Unity, Unreal, custom engines)."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "apidlypnyi" }]
 requires-python = ">=3.11"
 dependencies = []
+
+[project.optional-dependencies]
+textures = ["pillow>=10", "numpy>=1.26", "scipy>=1.11"]
 keywords = ["localization", "translation", "games", "llm", "unity", "unreal", "i18n", "proofreading", "l10n", "gameloc"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -45,12 +48,17 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]
-per-file-ignores = { "src/gameloc/prompts.py" = ["E501"] }
+# textures/style.py is the measured-style renderer ported as is from the Tactics Ogre / Ys VIII / SMT V tools
+per-file-ignores = { "src/gameloc/prompts.py" = ["E501"], "src/gameloc/textures/style.py" = ["E501", "E741", "B905", "B007", "F841"] }
 
 [tool.mypy]
 strict = true
 python_version = "3.11"
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["gameloc.textures.style"]
+ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
